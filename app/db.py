@@ -2,7 +2,7 @@ from datetime import date, datetime
 import sqlite3
 
 from flask import current_app
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy import MetaData
 from sqlalchemy.orm import DeclarativeBase, scoped_session, sessionmaker
 
@@ -40,10 +40,24 @@ def ensure_sqlite_datetime_adapters() -> None:
     _SQLITE_ADAPTERS_REGISTERED = True
 
 
+def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+    # SQLite ignores foreign keys (ON DELETE SET NULL / CASCADE included) unless each connection
+    # opts in. Turning them on makes SQLite test runs behave like MariaDB. Only the app engine gets
+    # this: Alembic builds its own engine, so SQLite batch migrations are unaffected.
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
+
 def init_db(app):
-    if app.config["DATABASE_URL"].startswith("sqlite"):
+    is_sqlite = app.config["DATABASE_URL"].startswith("sqlite")
+    if is_sqlite:
         ensure_sqlite_datetime_adapters()
     engine = create_engine(app.config["DATABASE_URL"], pool_pre_ping=True)
+    if is_sqlite:
+        event.listen(engine, "connect", _enable_sqlite_foreign_keys)
     session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     session = scoped_session(session_factory)
 
