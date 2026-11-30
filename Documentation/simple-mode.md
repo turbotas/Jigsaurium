@@ -134,3 +134,4 @@ Observed timing in this maintainer run-through:
 - Alembic migration workflow remains mandatory.
 - Existing MySQL-compatible backup/export behavior remains authoritative for production operations.
 - Engine differences (MariaDB vs SQLite) require ongoing CI/maintainer checks to catch SQL-dialect differences before release.
+- Foreign keys are enforced on SQLite too: the app engine sets `PRAGMA foreign_keys=ON` on every SQLite connection (`app/db.py`), so `ON DELETE SET NULL` and `CASCADE` behave as on MariaDB. SQLite skips them without that pragma. Before it was set, deletes could leave rows pointing at deleted parents, for example a diary entry whose source image was gone, whose thumbnail then 404ed. Migration `a7c3e9f1d2b4` repairs such orphans in existing SQLite databases and does nothing on MariaDB. Alembic uses its own engine without the pragma, so SQLite batch migrations (which rebuild tables) are unaffected.
