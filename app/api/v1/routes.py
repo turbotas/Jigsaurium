@@ -1205,6 +1205,29 @@ def _jigsaw_thumbnail_tag_priority(tag):
     return 2
 
 
+def _diary_display_image_tag_priority(tag):
+    """Rank a jigsaw's images for a diary thumbnail: lower is preferred.
+
+    A completion is best shown by its finished picture, then by how far the
+    attempt got, then by the box art; anything else is a last resort.
+    """
+    if _is_completed_image_tag(tag):
+        return 0
+    normalized = str(tag or "").strip().lower().replace("_", " ").replace("-", " ")
+    ranked_tags = (
+        IMAGE_BROWSER_TAG_IN_PROGRESS,
+        IMAGE_BROWSER_TAG_BOX_FRONT,
+        IMAGE_BROWSER_TAG_BOX,
+        IMAGE_BROWSER_TAG_REFERENCE,
+        IMAGE_BROWSER_TAG_BOX_SIDE,
+        IMAGE_BROWSER_TAG_BOX_BACK,
+    )
+    for index, ranked_tag in enumerate(ranked_tags, start=1):
+        if normalized == ranked_tag.lower():
+            return index
+    return len(ranked_tags) + 1
+
+
 def _serialize_diary_entry(entry):
     return {
         "id": entry.id,
@@ -1220,7 +1243,7 @@ def _serialize_diary_entry(entry):
     }
 
 
-def _serialize_diary_feed_entry(*, entry, jigsaw_title=None, source_image=None):
+def _serialize_diary_feed_entry(*, entry, jigsaw_title=None, source_image=None, fallback_image=None):
     payload = _serialize_diary_entry(entry)
     payload["entry_type"] = "diary_entry"
     payload["jigsaw_title"] = jigsaw_title
@@ -1230,6 +1253,7 @@ def _serialize_diary_feed_entry(*, entry, jigsaw_title=None, source_image=None):
         payload["source_image"] = _serialize_jigsaw_image(source_image)
     else:
         payload["source_image"] = None
+    payload["display_image"] = payload["source_image"] or fallback_image
     return payload
 
 
@@ -1266,6 +1290,7 @@ def _serialize_diary_feed_orphan_completed_image(image):
         "created_at": _to_iso(created_at),
         "updated_at": None,
         "source_image": source_image_payload,
+        "display_image": source_image_payload,
     }
 
 
@@ -8958,11 +8983,60 @@ def list_diary_feed_entries():
             ) in source_image_rows
         }
 
+    # Entries without their own source image (or whose source image is gone)
+    # fall back to the jigsaw's best other image, so a thumbnail shows whenever
+    # the jigsaw has any image at all.
+    fallback_jigsaw_ids = {
+        int(entry.jigsaw_id)
+        for entry, _jigsaw_title in diary_rows
+        if source_images_by_id.get(entry.source_image_id) is None
+    }
+    fallback_images_by_jigsaw_id = {}
+    if fallback_jigsaw_ids:
+        fallback_image_rows = db_session.execute(
+            select(
+                JigsawImage.id,
+                JigsawImage.jigsaw_id,
+                JigsawImage.tag,
+                JigsawImage.filename,
+                JigsawImage.mime_type,
+                JigsawImage.content_version,
+                JigsawImage.captured_at,
+                JigsawImage.captured_at_source,
+                JigsawImage.user_comment,
+                JigsawImage.created_at,
+            )
+            .where(JigsawImage.jigsaw_id.in_(fallback_jigsaw_ids))
+            .order_by(JigsawImage.id.desc())
+        ).all()
+        best_priority_by_jigsaw_id = {}
+        for image_row in fallback_image_rows:
+            image_jigsaw_id = int(image_row.jigsaw_id)
+            priority = _diary_display_image_tag_priority(image_row.tag)
+            existing_priority = best_priority_by_jigsaw_id.get(image_jigsaw_id)
+            # Rows are newest first, so a tie keeps the newest image.
+            if existing_priority is not None and priority >= existing_priority:
+                continue
+            best_priority_by_jigsaw_id[image_jigsaw_id] = priority
+            fallback_images_by_jigsaw_id[image_jigsaw_id] = _serialize_jigsaw_image_fields(
+                image_id=image_row.id,
+                jigsaw_id=image_row.jigsaw_id,
+                tag=image_row.tag,
+                filename=image_row.filename,
+                mime_type=image_row.mime_type,
+                content_version=image_row.content_version,
+                captured_at=image_row.captured_at,
+                captured_at_source=image_row.captured_at_source,
+                user_comment=image_row.user_comment,
+                created_at=image_row.created_at,
+            )
+
     diary_feed_items = [
         _serialize_diary_feed_entry(
             entry=entry,
             jigsaw_title=jigsaw_title,
             source_image=source_images_by_id.get(entry.source_image_id),
+            fallback_image=fallback_images_by_jigsaw_id.get(int(entry.jigsaw_id)),
         )
         for entry, jigsaw_title in diary_rows
     ]

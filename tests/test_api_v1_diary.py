@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.db import get_session
-from app.models import AuditEvent, Jigsaw, JigsawImage, Role, User, UserRole
+from app.models import AuditEvent, Jigsaw, JigsawDiaryEntry, JigsawImage, Role, User, UserRole
 from app.models.jigsaw import JigsawStatus
 from tests.image_fixtures import png_bytes
 
@@ -398,6 +398,103 @@ def test_diary_feed_includes_orphan_completed_images(client, seeded_diary_data, 
     orphan_rows = [row for row in rows if row["entry_type"] == "orphan_completed_image"]
     assert len(orphan_rows) == 1
     assert orphan_rows[0]["source_image"]["filename"] == "orphan-completed.png"
+    assert orphan_rows[0]["display_image"]["filename"] == "orphan-completed.png"
+
+
+def _add_jigsaw_images(app, jigsaw_id, tags):
+    with app.app_context():
+        db_session = get_session()
+        images = [
+            JigsawImage(
+                jigsaw_id=jigsaw_id,
+                tag=tag,
+                filename=f"image-{index}.png",
+                mime_type="image/png",
+                image_data=png_bytes(f"diary-fallback-{index}".encode()),
+            )
+            for index, tag in enumerate(tags)
+        ]
+        db_session.add_all(images)
+        db_session.commit()
+        image_ids = {image.tag: image.id for image in images}
+    db_session.remove()
+    return image_ids
+
+
+def _single_diary_row(client, jigsaw_id):
+    response = _list_diary_feed(client, {"jigsaw_id": jigsaw_id})
+    assert response.status_code == 200
+    rows = response.get_json()["data"]
+    assert len(rows) == 1
+    return rows[0]
+
+
+def test_diary_feed_display_image_falls_back_to_in_progress_image(client, seeded_diary_data, app):
+    _set_user_session(client, seeded_diary_data["admin_user_id"])
+    jigsaw_id = seeded_diary_data["available_jigsaw_id"]
+    image_ids = _add_jigsaw_images(app, jigsaw_id, ["In progress"])
+    _create_entry(client, jigsaw_id, {"completed_at": "2026-11-02T15:03:00Z"})
+
+    row = _single_diary_row(client, jigsaw_id)
+
+    assert row["source_image"] is None
+    assert row["display_image"]["id"] == image_ids["In progress"]
+    assert row["display_image"]["thumbnail_url"]
+
+
+def test_diary_feed_display_image_prefers_completed_then_in_progress_over_box(client, seeded_diary_data, app):
+    _set_user_session(client, seeded_diary_data["admin_user_id"])
+    jigsaw_id = seeded_diary_data["available_jigsaw_id"]
+    image_ids = _add_jigsaw_images(app, jigsaw_id, ["Box front", "Reference", "Completed", "In progress", "Box"])
+    _create_entry(client, jigsaw_id, {"completed_at": "2026-11-02T15:03:00Z"})
+
+    row = _single_diary_row(client, jigsaw_id)
+
+    assert row["display_image"]["id"] == image_ids["Completed"]
+
+
+def test_diary_feed_display_image_prefers_in_progress_over_box_front(client, seeded_diary_data, app):
+    _set_user_session(client, seeded_diary_data["admin_user_id"])
+    jigsaw_id = seeded_diary_data["available_jigsaw_id"]
+    image_ids = _add_jigsaw_images(app, jigsaw_id, ["Reference", "Box front", "In progress"])
+    _create_entry(client, jigsaw_id, {"completed_at": "2026-11-02T15:03:00Z"})
+
+    row = _single_diary_row(client, jigsaw_id)
+
+    assert row["display_image"]["id"] == image_ids["In progress"]
+
+
+def test_diary_feed_display_image_keeps_entry_source_image(client, seeded_diary_data, app):
+    _set_user_session(client, seeded_diary_data["admin_user_id"])
+    jigsaw_id = seeded_diary_data["available_jigsaw_id"]
+    image_ids = _add_jigsaw_images(app, jigsaw_id, ["Completed", "Box"])
+    with app.app_context():
+        db_session = get_session()
+        entry = JigsawDiaryEntry(
+            jigsaw_id=jigsaw_id,
+            source_image_id=image_ids["Box"],
+            created_by_user_id=seeded_diary_data["admin_user_id"],
+            completed_at=datetime(2026, 11, 2, 15, 3, tzinfo=timezone.utc),
+        )
+        db_session.add(entry)
+        db_session.commit()
+    db_session.remove()
+
+    row = _single_diary_row(client, jigsaw_id)
+
+    assert row["source_image"]["id"] == image_ids["Box"]
+    assert row["display_image"]["id"] == image_ids["Box"]
+
+
+def test_diary_feed_display_image_is_none_when_jigsaw_has_no_images(client, seeded_diary_data):
+    _set_user_session(client, seeded_diary_data["admin_user_id"])
+    jigsaw_id = seeded_diary_data["available_jigsaw_id"]
+    _create_entry(client, jigsaw_id, {"completed_at": "2026-11-02T15:03:00Z"})
+
+    row = _single_diary_row(client, jigsaw_id)
+
+    assert row["source_image"] is None
+    assert row["display_image"] is None
 
 
 @pytest.mark.functional
