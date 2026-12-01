@@ -1,7 +1,5 @@
-"""Browser tests for the Progress slot on the guided capture page (issue #95).
-
-A Progress photo is stored with the `In progress` tag: on the new jigsaw when the capture creates
-one, otherwise unassigned like a Completed-only capture.
+"""Browser tests for the guided capture page: the Progress slot (issue #95) and the choice of
+which jigsaw the photos are for (a new one, one already in the collection, or none yet).
 """
 
 import pytest
@@ -69,7 +67,7 @@ def test_progress_photo_is_stored_on_the_new_jigsaw(ui_server):  # noqa: F811
         _add_photo(page, "reference", b"issue95-reference")
         _add_photo(page, "in_progress", b"issue95-progress")
         page.click("#mobile-intake-submit")
-        page.wait_for_selector("#mobile-intake-status-text:has-text('Mobile capture complete. Created jigsaw #')")
+        page.wait_for_selector("#mobile-intake-status-text:has-text('Created jigsaw #')")
 
         images = _library_images(page, ui_server)
         browser.close()
@@ -89,6 +87,7 @@ def test_progress_and_completed_without_box_photos_are_stored_unassigned(ui_serv
         page = browser.new_page()
         _sign_in_to_capture_page(page, ui_server)
 
+        page.check("#mobile-intake-target-unassigned")
         _add_photo(page, "in_progress", b"issue95-progress-only")
         _add_photo(page, "completed", b"issue95-completed-only")
         page.fill("#mobile-intake-comment", "Halfway there")
@@ -102,3 +101,87 @@ def test_progress_and_completed_without_box_photos_are_stored_unassigned(ui_serv
     assert status.startswith("In progress and Completed stored as unassigned. Added 2 image(s)"), status
     assert sorted(image["tag"] for image in images) == ["Completed", "In progress"], images
     assert all(not image["jigsaw_id"] for image in images), images
+
+
+@pytest.mark.functional
+@pytest.mark.ui
+def test_progress_and_completed_with_title_create_a_new_jigsaw(ui_server):  # noqa: F811
+    """The reported bug: Completed + Progress photos with a title and piece count made no jigsaw."""
+    with playwright_sync_api.sync_playwright() as playwright:
+        browser = _launch(playwright)
+        page = browser.new_page()
+        _sign_in_to_capture_page(page, ui_server)
+
+        assert page.is_checked("#mobile-intake-target-new")
+        page.fill("#mobile-intake-title", "Lighthouse at Dusk")
+        page.fill("#mobile-intake-piece-count", "1000")
+        _add_photo(page, "in_progress", b"new-target-progress")
+        _add_photo(page, "completed", b"new-target-completed")
+        page.click("#mobile-intake-submit")
+        page.wait_for_selector("#mobile-intake-status-text:has-text('Created jigsaw #')")
+        status = page.inner_text("#mobile-intake-status-text")
+        assert page.inner_text("#mobile-intake-submit") == "Upload images"
+
+        images = _library_images(page, ui_server)
+        jigsaws = page.request.get(f"{ui_server}/api/v1/jigsaws?q=Lighthouse").json()["data"]
+        browser.close()
+
+    assert 'Lighthouse at Dusk" and added 2 photo(s).' in status, status
+    assert len(jigsaws) == 1, jigsaws
+    assert jigsaws[0]["piece_count"] == 1000
+    assert sorted(image["tag"] for image in images) == ["Completed", "In progress"], images
+    assert all(image["jigsaw_id"] == jigsaws[0]["id"] for image in images), images
+
+
+@pytest.mark.functional
+@pytest.mark.ui
+def test_photos_can_be_added_to_an_existing_jigsaw(ui_server):  # noqa: F811
+    with playwright_sync_api.sync_playwright() as playwright:
+        browser = _launch(playwright)
+        page = browser.new_page()
+        _sign_in_to_capture_page(page, ui_server)
+
+        csrf_token = page.request.get(f"{ui_server}/api/v1/auth/me").json()["data"]["csrf_token"]
+        created = page.request.post(
+            f"{ui_server}/api/v1/jigsaws",
+            data={"title": "Harbour Lights", "piece_count": 500},
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert created.ok, created.text()
+        jigsaw_id = created.json()["data"]["id"]
+
+        page.check("#mobile-intake-target-existing")
+        assert page.is_hidden("#mobile-intake-title")
+        page.fill("#mobile-intake-jigsaw-search", "Harbour")
+        page.check(f"#mobile-intake-jigsaw-{jigsaw_id}")
+        _add_photo(page, "completed", b"existing-target-completed")
+        page.click("#mobile-intake-submit")
+        page.wait_for_selector("#mobile-intake-status-text:has-text('Added 1 photo(s) to jigsaw #')")
+
+        images = _library_images(page, ui_server)
+        jigsaw_count = len(page.request.get(f"{ui_server}/api/v1/jigsaws").json()["data"])
+        # The chosen jigsaw stays selected for the next batch.
+        assert page.is_checked(f"#mobile-intake-jigsaw-{jigsaw_id}")
+        browser.close()
+
+    assert jigsaw_count == 1
+    assert [(image["tag"], image["jigsaw_id"]) for image in images] == [("Completed", jigsaw_id)], images
+
+
+@pytest.mark.functional
+@pytest.mark.ui
+def test_existing_target_requires_a_chosen_jigsaw(ui_server):  # noqa: F811
+    with playwright_sync_api.sync_playwright() as playwright:
+        browser = _launch(playwright)
+        page = browser.new_page()
+        _sign_in_to_capture_page(page, ui_server)
+
+        page.check("#mobile-intake-target-existing")
+        _add_photo(page, "completed", b"existing-target-missing")
+        page.click("#mobile-intake-submit")
+        page.wait_for_selector("#mobile-intake-status-text:has-text('Select the jigsaw these photos are for')")
+
+        images = _library_images(page, ui_server)
+        browser.close()
+
+    assert images == []
