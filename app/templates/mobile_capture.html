@@ -15,7 +15,7 @@
       </div>
     </div>
     <p class="govuk-body">Add up to six photos in one flow: Box front, Box side, Box back, Progress, Completed and Reference.</p>
-    <p class="govuk-body">If only Progress and/or Completed photos are captured, they are saved as unassigned images. If any box or reference photo is captured, a new jigsaw is created with all the photos, and AI is used to fill in fields from box images.</p>
+    <p class="govuk-body">First say which jigsaw the photos are for: a new jigsaw, one already in the collection, or none yet (the photos are kept as unassigned images to assign later). When box photos are added, AI is used to fill in empty fields from them.</p>
 
     <div id="mobile-intake-status" class="govuk-notification-banner govuk-notification-banner--success" aria-live="polite" hidden>
       <div class="govuk-notification-banner__header">
@@ -46,15 +46,51 @@
 
     <section id="mobile-capture-workflow" class="app-mobile-capture-card" aria-labelledby="mobile-capture-workflow-heading" hidden>
       <h2 id="mobile-capture-workflow-heading" class="govuk-heading-m">Capture photos</h2>
-      <p class="govuk-hint">Add at least one slot. Title and piece count are optional seeds for new jigsaws.</p>
       <form id="mobile-intake-form" novalidate>
         <div class="govuk-form-group">
-          <label class="govuk-label" for="mobile-intake-title">Optional title</label>
-          <input id="mobile-intake-title" name="title" class="govuk-input" type="text" maxlength="255" autocomplete="off">
+          <fieldset class="govuk-fieldset" aria-describedby="mobile-intake-target-hint">
+            <legend class="govuk-fieldset__legend govuk-fieldset__legend--s">Which jigsaw are these photos for?</legend>
+            <div id="mobile-intake-target-hint" class="govuk-hint">Add at least one photo below.</div>
+            <div class="govuk-radios govuk-radios--small" data-module="govuk-radios">
+              <div class="govuk-radios__item" data-target-option="new">
+                <input class="govuk-radios__input" id="mobile-intake-target-new" name="target" type="radio" value="new" checked>
+                <label class="govuk-label govuk-radios__label" for="mobile-intake-target-new">A new jigsaw</label>
+              </div>
+              <div class="govuk-radios__item" data-target-option="existing">
+                <input class="govuk-radios__input" id="mobile-intake-target-existing" name="target" type="radio" value="existing">
+                <label class="govuk-label govuk-radios__label" for="mobile-intake-target-existing">A jigsaw already in the collection</label>
+              </div>
+              <div class="govuk-radios__item" data-target-option="unassigned">
+                <input class="govuk-radios__input" id="mobile-intake-target-unassigned" name="target" type="radio" value="unassigned">
+                <label class="govuk-label govuk-radios__label" for="mobile-intake-target-unassigned">Not sure yet: keep them as unassigned photos</label>
+              </div>
+            </div>
+          </fieldset>
         </div>
-        <div class="govuk-form-group">
-          <label class="govuk-label" for="mobile-intake-piece-count">Optional piece count</label>
-          <input id="mobile-intake-piece-count" name="piece_count" class="govuk-input govuk-input--width-10" type="number" min="1" step="1" inputmode="numeric" autocomplete="off">
+
+        <div id="mobile-intake-new-fields" class="app-mobile-intake-target-panel">
+          <div class="govuk-form-group">
+            <label class="govuk-label" for="mobile-intake-title">Title (optional)</label>
+            <input id="mobile-intake-title" name="title" class="govuk-input" type="text" maxlength="255" autocomplete="off">
+          </div>
+          <div class="govuk-form-group">
+            <label class="govuk-label" for="mobile-intake-piece-count">Piece count (optional)</label>
+            <input id="mobile-intake-piece-count" name="piece_count" class="govuk-input govuk-input--width-10" type="number" min="1" step="1" inputmode="numeric" autocomplete="off">
+          </div>
+        </div>
+
+        <div id="mobile-intake-existing-fields" class="app-mobile-intake-target-panel" hidden>
+          <div class="govuk-form-group">
+            <label class="govuk-label" for="mobile-intake-jigsaw-search">Find the jigsaw</label>
+            <div class="govuk-hint" id="mobile-intake-jigsaw-search-hint">Search by title, artist, manufacturer or tag.</div>
+            <input id="mobile-intake-jigsaw-search" class="govuk-input" type="search" autocomplete="off" aria-describedby="mobile-intake-jigsaw-search-hint" aria-controls="mobile-intake-jigsaw-results">
+          </div>
+          <p id="mobile-intake-jigsaw-search-status" class="govuk-body-s" aria-live="polite"></p>
+          <div id="mobile-intake-jigsaw-results" class="govuk-radios govuk-radios--small app-mobile-intake-jigsaw-results" data-module="govuk-radios"></div>
+        </div>
+
+        <div id="mobile-intake-unassigned-fields" class="app-mobile-intake-target-panel" hidden>
+          <p class="govuk-body-s">The photos go to the image library, each tagged by its slot, so you can assign them to a jigsaw later.</p>
         </div>
         <div class="govuk-form-group">
           <label class="govuk-label" for="mobile-intake-comment">Optional comments</label>
