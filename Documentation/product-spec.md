@@ -80,9 +80,10 @@ Note: lending flows already implemented (admin checkout, loan listing) remain in
   - Provide a mobile-friendly guided capture flow with six slots: `Box front`, `Box side`, `Box back`, Progress (stored with the `In progress` tag), `Completed`, and `Reference`.
   - For each guided-capture slot, provide both `Choose file from gallery` and `Capture with camera` actions.
   - Require at least one captured image per guided-capture submission.
-  - If only Progress and/or `Completed` images are captured, store each as an unassigned image with its own tag (no new jigsaw created).
-  - If one or more box/reference images are captured, create a jigsaw, upload all captured images with slot tags, and run enrich-from-images once when at least one box image is present.
-  - Guided capture accepts optional title and piece count seed values but does not require them.
+  - Guided capture asks which jigsaw the photos are for, whatever slots are filled: a new jigsaw (the default; hidden for accounts without `jigsaw.create`), a jigsaw already in the collection (picked from a live search by title, artist, manufacturer or tag), or none yet (each photo stored as an unassigned image with its slot tag).
+  - For a new or existing jigsaw, upload all captured images to it with slot tags, and run enrich-from-images once (filling only empty fields) when at least one box image was attached. An enrichment failure is reported without undoing the uploaded photos.
+  - Guided capture accepts optional title and piece count seed values for a new jigsaw but does not require them.
+  - After an upload, guided capture keeps the chosen option and jigsaw (a newly created jigsaw becomes the chosen existing jigsaw) so further photos of the same puzzle can follow.
   - Guided capture accepts optional free-text comments to capture user feedback/notes alongside uploaded images.
   - Create a new jigsaw from an image via AI metadata extraction (title, series name/number, artist, manufacturer/publisher, piece count, tags, dimensions, description).
   - Enrich an existing jigsaw from associated box images (front/back/side) to populate missing fields.
@@ -115,8 +116,9 @@ Note: lending flows already implemented (admin checkout, loan listing) remain in
 - Admin can create a jigsaw from an unassigned image using AI-assisted metadata extraction.
 - Admin can run non-destructive AI enrichment on an existing jigsaw using its assigned images.
 - Admin can submit a mobile guided-capture upload with at least one slot populated.
-- Guided capture with only Progress and/or Completed images stores them unassigned (`In progress` / `Completed`) without creating a jigsaw.
-- Guided capture that includes a box or reference image creates a jigsaw and tags/uploads captured slot images; enrich-from-images runs once when box imagery is included.
+- Guided capture creates a new jigsaw from the given title and piece count and attaches every captured photo to it, whichever slots are filled; enrich-from-images runs once when box imagery is included.
+- Guided capture can attach captured photos to a jigsaw already in the collection, chosen by search.
+- Guided capture can store captured photos unassigned, each with its slot tag (for example `In progress` / `Completed`), when the user chooses not to pick a jigsaw yet.
 - Authenticated non-admin users can log and edit their own completion diary entries.
 - Admin can log, edit, and delete completion diary entries with difficulty ratings and notes per jigsaw.
 - Diary tab supports list and month-calendar modes, with month navigation in calendar mode.

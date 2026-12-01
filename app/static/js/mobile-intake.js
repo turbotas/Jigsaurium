@@ -15,8 +15,18 @@
     reference: "Reference",
   };
   const boxSlotKeys = ["box_front", "box_side", "box_back"];
-  const jigsawSeedSlotKeys = ["box_front", "box_side", "box_back", "reference"];
+  const jigsawSearchPageSize = 10;
+  const jigsawSearchDelayMs = 250;
 
+  const targetInputs = Array.from(form.querySelectorAll("input[name='target']"));
+  const targetPanels = {
+    new: document.getElementById("mobile-intake-new-fields"),
+    existing: document.getElementById("mobile-intake-existing-fields"),
+    unassigned: document.getElementById("mobile-intake-unassigned-fields"),
+  };
+  const jigsawSearchInput = document.getElementById("mobile-intake-jigsaw-search");
+  const jigsawSearchStatus = document.getElementById("mobile-intake-jigsaw-search-status");
+  const jigsawResults = document.getElementById("mobile-intake-jigsaw-results");
   const titleInput = document.getElementById("mobile-intake-title");
   const pieceCountInput = document.getElementById("mobile-intake-piece-count");
   const commentInput = document.getElementById("mobile-intake-comment");
@@ -46,6 +56,9 @@
     stfdAuthEnabled: false,
     stfdAllowLocalLogin: true,
     stfdLoginUrl: null,
+    selectedJigsaw: null,
+    jigsawSearchTimer: null,
+    jigsawSearchSequence: 0,
   };
   const cameraCaptureState = {
     shell: null,
@@ -492,9 +505,18 @@
     }
     if (submitButton) {
       submitButton.disabled = isSubmitting;
-      submitButton.textContent = isSubmitting ? "Processing..." : "Process capture";
+      submitButton.textContent = isSubmitting ? "Uploading..." : "Upload images";
     }
     slotInputs.forEach((input) => {
+      input.disabled = isSubmitting;
+    });
+    targetInputs.forEach((input) => {
+      input.disabled = isSubmitting || (input.value === "new" && !hasCapability("jigsaw.create"));
+    });
+    if (jigsawSearchInput) {
+      jigsawSearchInput.disabled = isSubmitting;
+    }
+    jigsawResults?.querySelectorAll("input").forEach((input) => {
       input.disabled = isSubmitting;
     });
     slotActionButtons.forEach((button) => {
@@ -707,6 +729,7 @@
     }
 
     setWorkflowVisible(true);
+    applyTargetCapabilities();
   }
 
   async function ensureCsrfToken() {
@@ -858,8 +881,168 @@
     return payload;
   }
 
+  function selectedTarget() {
+    const checked = targetInputs.find((input) => input.checked);
+    return checked ? checked.value : "new";
+  }
+
+  function syncTargetPanels() {
+    const target = selectedTarget();
+    Object.entries(targetPanels).forEach(([key, panel]) => {
+      if (panel) {
+        panel.hidden = key !== target;
+      }
+    });
+    if (target === "existing" && jigsawResults && !jigsawResults.hasChildNodes()) {
+      scheduleJigsawSearch(0);
+    }
+  }
+
+  function setTarget(value) {
+    targetInputs.forEach((input) => {
+      input.checked = input.value === value;
+    });
+    syncTargetPanels();
+  }
+
+  // Accounts that cannot create jigsaws can still add photos to an existing one or keep them unassigned.
+  function applyTargetCapabilities() {
+    const canCreate = hasCapability("jigsaw.create");
+    const newOption = targetInputs.find((input) => input.value === "new");
+    if (newOption) {
+      newOption.disabled = !canCreate;
+      const item = newOption.closest(".govuk-radios__item");
+      if (item) {
+        item.hidden = !canCreate;
+      }
+    }
+    if (!canCreate && selectedTarget() === "new") {
+      setTarget("existing");
+    } else {
+      syncTargetPanels();
+    }
+  }
+
+  function setJigsawSearchStatus(message) {
+    if (jigsawSearchStatus) {
+      jigsawSearchStatus.textContent = message || "";
+    }
+  }
+
+  function describeJigsaw(jigsaw) {
+    const title = String(jigsaw?.title || "").trim() || "Untitled jigsaw";
+    const details = [];
+    if (jigsaw?.piece_count) {
+      details.push(`${jigsaw.piece_count} pieces`);
+    }
+    const maker = String(jigsaw?.manufacturer || "").trim();
+    if (maker) {
+      details.push(maker);
+    }
+    details.push(`#${jigsaw.id}`);
+    return { title, details: details.join(" · ") };
+  }
+
+  function renderJigsawResults(jigsaws) {
+    if (!jigsawResults) {
+      return;
+    }
+    jigsawResults.innerHTML = "";
+    const selectedId = Number(state.selectedJigsaw?.id || 0);
+    const items = [...jigsaws];
+    // Keep the chosen jigsaw on screen even when a new search does not match it.
+    if (selectedId && !items.some((jigsaw) => Number(jigsaw.id) === selectedId)) {
+      items.unshift(state.selectedJigsaw);
+    }
+
+    items.forEach((jigsaw) => {
+      const jigsawId = Number(jigsaw.id);
+      const { title, details } = describeJigsaw(jigsaw);
+      const item = document.createElement("div");
+      item.className = "govuk-radios__item";
+
+      const input = document.createElement("input");
+      input.className = "govuk-radios__input";
+      input.type = "radio";
+      input.name = "existing_jigsaw_id";
+      input.id = `mobile-intake-jigsaw-${jigsawId}`;
+      input.value = String(jigsawId);
+      input.checked = jigsawId === selectedId;
+      input.disabled = state.isSubmitting;
+      input.addEventListener("change", () => {
+        if (input.checked) {
+          state.selectedJigsaw = jigsaw;
+        }
+      });
+
+      const label = document.createElement("label");
+      label.className = "govuk-label govuk-radios__label";
+      label.htmlFor = input.id;
+      label.textContent = title;
+
+      const hint = document.createElement("div");
+      hint.className = "govuk-hint govuk-radios__hint";
+      hint.textContent = details;
+
+      item.appendChild(input);
+      item.appendChild(label);
+      item.appendChild(hint);
+      jigsawResults.appendChild(item);
+    });
+  }
+
+  async function runJigsawSearch() {
+    const sequence = ++state.jigsawSearchSequence;
+    const query = String(jigsawSearchInput?.value || "").trim();
+    const params = new URLSearchParams({ page: "1", page_size: String(jigsawSearchPageSize) });
+    if (query) {
+      params.set("q", query);
+    }
+    setJigsawSearchStatus("Searching...");
+    try {
+      const payload = await apiRequest(`/api/v1/jigsaws?${params.toString()}`);
+      if (sequence !== state.jigsawSearchSequence) {
+        return;
+      }
+      const jigsaws = Array.isArray(payload?.data) ? payload.data : [];
+      const total = Number(payload?.meta?.total_items ?? jigsaws.length);
+      renderJigsawResults(jigsaws);
+      if (jigsaws.length === 0) {
+        setJigsawSearchStatus(query ? `No jigsaws match "${query}".` : "There are no jigsaws in the collection yet.");
+      } else if (total > jigsaws.length) {
+        setJigsawSearchStatus(`Showing ${jigsaws.length} of ${total}. Type more of the name to narrow the list.`);
+      } else {
+        setJigsawSearchStatus("Select the jigsaw:");
+      }
+    } catch (error) {
+      if (sequence === state.jigsawSearchSequence) {
+        setJigsawSearchStatus(userFacingErrorMessage(error, "Could not search jigsaws."));
+      }
+    }
+  }
+
+  function scheduleJigsawSearch(delayMs = jigsawSearchDelayMs) {
+    window.clearTimeout(state.jigsawSearchTimer);
+    state.jigsawSearchTimer = window.setTimeout(() => {
+      void runJigsawSearch();
+    }, delayMs);
+  }
+
   function clearForm() {
+    const target = selectedTarget();
+    const searchText = jigsawSearchInput?.value || "";
     form.reset();
+    // Keep the chosen target (and jigsaw) so several batches can go to the same place.
+    if (jigsawSearchInput) {
+      jigsawSearchInput.value = searchText;
+    }
+    setTarget(target);
+    if (state.selectedJigsaw) {
+      const selectedInput = document.getElementById(`mobile-intake-jigsaw-${Number(state.selectedJigsaw.id)}`);
+      if (selectedInput) {
+        selectedInput.checked = true;
+      }
+    }
     selectedSlotFiles.clear();
     Object.keys(slotTagMap).forEach((slotKey) => {
       renderSlotPreview(slotKey);
@@ -932,6 +1115,67 @@
     renderSlotPreview(slotKey);
   }
 
+  function jigsawLabel(jigsawId, title) {
+    const cleanTitle = String(title || "").trim();
+    return cleanTitle ? `jigsaw #${jigsawId} "${cleanTitle}"` : `jigsaw #${jigsawId}`;
+  }
+
+  async function uploadUnassigned(entries, completedEntry, commentText) {
+    let createdCount = 0;
+    let skippedCount = 0;
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      const tag = slotTagMap[entry.slotKey];
+      const attachComment = commentText && (entry.slotKey === "completed" || (!completedEntry && index === 0));
+      setStatus(`Uploading ${index + 1}/${entries.length}: ${tag} to the unassigned image library...`);
+      const uploadPayload = await uploadImageLibraryItem(entry.file, tag, attachComment ? commentText : "");
+      createdCount += Number(uploadPayload?.data?.created_count || 0);
+      skippedCount += Number(uploadPayload?.data?.skipped_count || 0);
+    }
+    const tagsLabel = entries.map((entry) => slotTagMap[entry.slotKey]).join(" and ");
+    const skippedSuffix = skippedCount > 0 ? ` Skipped ${skippedCount} already in the library.` : "";
+    return `${tagsLabel} stored as unassigned. Added ${createdCount} image(s).${skippedSuffix}`;
+  }
+
+  async function uploadToJigsaw(jigsawId, entries, completedEntry, commentText) {
+    let attachedCount = 0;
+    let uploadedBoxImageCount = 0;
+    const duplicateWarnings = [];
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      const tag = slotTagMap[entry.slotKey];
+      const attachComment = commentText && (entry.slotKey === "completed" || (!completedEntry && index === 0));
+      setStatus(`Uploading ${index + 1}/${entries.length}: ${tag}...`);
+      const payload = await uploadJigsawImage(jigsawId, entry.file, tag, attachComment ? commentText : "");
+      const image = payload?.data || {};
+      if (Number(image?.jigsaw_id || 0) !== Number(jigsawId)) {
+        duplicateWarnings.push(tag);
+        continue;
+      }
+      await ensureExpectedImageTag(image, tag, jigsawId);
+      attachedCount += 1;
+      if (boxSlotKeys.includes(entry.slotKey)) {
+        uploadedBoxImageCount += 1;
+      }
+    }
+    return { attachedCount, uploadedBoxImageCount, duplicateWarnings };
+  }
+
+  // Enrichment only fills empty fields. The photos are already saved, so a failure here is reported
+  // without treating the whole upload as failed.
+  async function enrichFromBoxImages(jigsawId) {
+    setStatus("Filling in empty fields from the box photos...");
+    try {
+      await apiRequest(`/api/v1/jigsaws/${Number(jigsawId)}/enrich-from-images`, {
+        method: "POST",
+        body: JSON.stringify({ overwrite_existing: false }),
+      });
+      return " Empty fields were filled in from the box photos.";
+    } catch (error) {
+      return ` The photos were saved, but filling in fields from the box photos failed: ${userFacingErrorMessage(error, "unknown error")}`;
+    }
+  }
+
   async function handleSubmit(event) {
     event.preventDefault();
     if (state.isSubmitting) {
@@ -944,99 +1188,96 @@
 
     const entries = selectedSlotEntries();
     if (entries.length === 0) {
-      setStatus("Add at least one photo before processing capture.", true);
+      setStatus("Add at least one photo before uploading.", true);
       return;
     }
 
-    const selectedBoxEntries = entries.filter((entry) => boxSlotKeys.includes(entry.slotKey));
-    const selectedSeedEntries = entries.filter((entry) => jigsawSeedSlotKeys.includes(entry.slotKey));
+    const target = selectedTarget();
+    if (target === "new" && !hasCapability("jigsaw.create")) {
+      setStatus("Your account cannot create jigsaws. Choose a jigsaw already in the collection instead.", true);
+      return;
+    }
+    if (target === "existing" && !state.selectedJigsaw) {
+      setStatus("Select the jigsaw these photos are for, or choose a different option.", true);
+      jigsawSearchInput?.focus();
+      return;
+    }
+    let createPayload = null;
+    if (target === "new") {
+      try {
+        createPayload = buildJigsawCreatePayload();
+      } catch (error) {
+        setStatus(error.message, true);
+        pieceCountInput?.focus();
+        return;
+      }
+    }
+
     const completedEntry = entries.find((entry) => entry.slotKey === "completed") || null;
     const commentText = String(commentInput?.value || "").trim();
 
     setSubmitting(true);
-    setStatus("Starting mobile capture workflow...");
+    setStatus("Starting upload...");
 
     try {
-      if (selectedSeedEntries.length === 0) {
-        // Only Progress and/or Completed photos: nothing to build a jigsaw from, so store them
-        // unassigned, each with its own tag, for assigning later.
-        let createdCount = 0;
-        let skippedCount = 0;
-        for (let index = 0; index < entries.length; index += 1) {
-          const entry = entries[index];
-          const tag = slotTagMap[entry.slotKey];
-          const attachComment = commentText && (entry.slotKey === "completed" || (!completedEntry && index === 0));
-          setStatus(`Uploading ${index + 1}/${entries.length}: ${tag} to the unassigned image library...`);
-          const uploadPayload = await uploadImageLibraryItem(entry.file, tag, attachComment ? commentText : "");
-          createdCount += Number(uploadPayload?.data?.created_count || 0);
-          skippedCount += Number(uploadPayload?.data?.skipped_count || 0);
-        }
-        const tagsLabel = entries.map((entry) => slotTagMap[entry.slotKey]).join(" and ");
-        setStatus(`${tagsLabel} stored as unassigned. Added ${createdCount} image(s), skipped ${skippedCount}.`);
+      if (target === "unassigned") {
+        setStatus(await uploadUnassigned(entries, completedEntry, commentText));
         clearForm();
         return;
       }
 
-      if (!hasCapability("jigsaw.create")) {
-        throw new Error("Your account cannot create jigsaws from mobile capture uploads.");
-      }
-      setStatus("Creating jigsaw record...");
-      const createPayload = buildJigsawCreatePayload();
-      const createdJigsaw = await apiRequest("/api/v1/jigsaws", {
-        method: "POST",
-        body: JSON.stringify(createPayload),
-      });
-      const jigsawId = createdJigsaw?.data?.id;
-      if (!jigsawId) {
-        throw new Error("Jigsaw create response did not include an id.");
-      }
-
-      const uploadQueue = [...entries];
-      const hasCompleted = Boolean(completedEntry);
-      let uploadedBoxImageCount = 0;
-
-      const duplicateWarnings = [];
-      for (let index = 0; index < uploadQueue.length; index += 1) {
-        const entry = uploadQueue[index];
-        const tag = slotTagMap[entry.slotKey];
-        const attachComment = commentText && (entry.slotKey === "completed" || (!hasCompleted && index === 0));
-        setStatus(`Uploading ${index + 1}/${uploadQueue.length}: ${tag}...`);
-        const payload = await uploadJigsawImage(jigsawId, entry.file, tag, attachComment ? commentText : "");
-        const image = payload?.data || {};
-        if (Number(image?.jigsaw_id || 0) !== Number(jigsawId)) {
-          duplicateWarnings.push(tag);
-          continue;
-        }
-        await ensureExpectedImageTag(image, tag, jigsawId);
-        if (boxSlotKeys.includes(entry.slotKey)) {
-          uploadedBoxImageCount += 1;
-        }
-      }
-
-      const shouldRunEnrich = hasCapability("jigsaw.enrich") && uploadedBoxImageCount > 0;
-      if (shouldRunEnrich) {
-        setStatus("Running AI enrich from uploaded box images...");
-        await apiRequest(`/api/v1/jigsaws/${Number(jigsawId)}/enrich-from-images`, {
+      let jigsawId;
+      let jigsawTitle;
+      let createdJigsawData = null;
+      if (target === "new") {
+        setStatus("Creating the jigsaw...");
+        const createdJigsaw = await apiRequest("/api/v1/jigsaws", {
           method: "POST",
-          body: JSON.stringify({ overwrite_existing: false }),
+          body: JSON.stringify(createPayload),
         });
+        createdJigsawData = createdJigsaw?.data || null;
+        jigsawId = createdJigsawData?.id;
+        jigsawTitle = createdJigsaw?.data?.title;
+        if (!jigsawId) {
+          throw new Error("Jigsaw create response did not include an id.");
+        }
+      } else {
+        jigsawId = Number(state.selectedJigsaw.id);
+        jigsawTitle = state.selectedJigsaw.title;
+      }
+
+      const { attachedCount, uploadedBoxImageCount, duplicateWarnings } = await uploadToJigsaw(
+        jigsawId,
+        entries,
+        completedEntry,
+        commentText
+      );
+
+      let enrichSuffix = "";
+      if (uploadedBoxImageCount > 0 && hasCapability("jigsaw.enrich")) {
+        enrichSuffix = await enrichFromBoxImages(jigsawId);
       }
 
       const warningSuffix =
         duplicateWarnings.length > 0
-          ? ` Duplicate image bytes were detected for ${duplicateWarnings.join(", ")}, so those images may already belong to another jigsaw.`
+          ? ` ${duplicateWarnings.join(", ")} matched a photo already in the library, so ${duplicateWarnings.length === 1 ? "it was" : "they were"} not added again.`
           : "";
-      const enrichSkippedSuffix =
-        !shouldRunEnrich && selectedBoxEntries.length > 0 && hasCapability("jigsaw.enrich")
-          ? duplicateWarnings.length > 0
-            ? " Enrichment was skipped because the selected box images were deduplicated by content hash and not attached to this new jigsaw."
-            : " Enrichment was skipped because no uploaded box images were attached to this new jigsaw."
-          : "";
-      const enrichSuffix = shouldRunEnrich ? " and started enrichment" : "";
-      setStatus(`Mobile capture complete. Created jigsaw #${jigsawId}${enrichSuffix}.${warningSuffix}${enrichSkippedSuffix}`);
+      const label = jigsawLabel(jigsawId, jigsawTitle);
+      const lead =
+        target === "new"
+          ? `Created ${label} and added ${attachedCount} photo(s).`
+          : `Added ${attachedCount} photo(s) to ${label}.`;
+      setStatus(`${lead}${enrichSuffix}${warningSuffix}`);
+      if (target === "new") {
+        // Later batches for the same puzzle can go straight to it.
+        state.selectedJigsaw = createdJigsawData;
+        if (jigsawResults) {
+          jigsawResults.innerHTML = "";
+        }
+      }
       clearForm();
     } catch (error) {
-      setStatus(userFacingErrorMessage(error, "Mobile capture workflow failed."), true);
+      setStatus(userFacingErrorMessage(error, "Upload failed."), true);
     } finally {
       setSubmitting(false);
     }
@@ -1111,6 +1352,19 @@
       void handleSlotActionClick(event);
     });
   });
+  targetInputs.forEach((input) => {
+    input.addEventListener("change", syncTargetPanels);
+  });
+  if (jigsawSearchInput) {
+    jigsawSearchInput.addEventListener("input", () => scheduleJigsawSearch());
+    // Enter in the search box searches at once instead of submitting the upload.
+    jigsawSearchInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        scheduleJigsawSearch(0);
+      }
+    });
+  }
   window.addEventListener("beforeunload", closeCameraCaptureUi);
 
   if (loginForm) {

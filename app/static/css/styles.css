@@ -993,6 +993,17 @@
   gap: 8px;
 }
 
+.app-mobile-intake-target-panel {
+  margin-bottom: 20px;
+  padding-left: 15px;
+  border-left: 4px solid #b1b4b6;
+}
+
+.app-mobile-intake-jigsaw-results {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
 .app-mobile-intake-preview {
   margin-top: 10px;
   min-height: 80px;
