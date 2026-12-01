@@ -1607,6 +1607,40 @@ def test_completed_tag_on_assigned_image_creates_diary_entry(client, seeded_imag
 
 
 @pytest.mark.functional
+def test_deleting_a_diary_source_image_clears_the_entry_reference(client, seeded_image_library_data):
+    # The diary entry keeps its record but must not point at the deleted image (ON DELETE SET NULL).
+    # Under SQLite this only holds when foreign keys are enabled per connection, as MariaDB does.
+    _set_user_session(client, seeded_image_library_data["admin_user_id"])
+    jigsaw_id = seeded_image_library_data["jigsaw_id"]
+
+    upload_response = client.post(
+        "/api/v1/image-library/uploads",
+        headers=_csrf_headers(),
+        data={
+            "jigsaw_id": str(jigsaw_id),
+            "files": [(BytesIO(png_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 24)), "done.png", "image/png")],
+        },
+        content_type="multipart/form-data",
+    )
+    assert upload_response.status_code == 201
+    image_id = upload_response.get_json()["data"]["created"][0]["id"]
+
+    tag_response = client.patch(
+        f"/api/v1/image-library/images/{image_id}/tag",
+        headers=_csrf_headers(),
+        json={"tag": "Completed"},
+    )
+    assert tag_response.status_code == 200
+
+    delete_response = client.delete(f"/api/v1/image-library/images/{image_id}", headers=_csrf_headers())
+    assert delete_response.status_code == 200
+
+    entries = client.get(f"/api/v1/jigsaws/{jigsaw_id}/diary-entries").get_json()["data"]
+    assert len(entries) == 1
+    assert entries[0]["source_image_id"] is None
+
+
+@pytest.mark.functional
 def test_assigning_completed_image_creates_diary_entry(client, seeded_image_library_data, monkeypatch):
     _set_user_session(client, seeded_image_library_data["admin_user_id"])
 
