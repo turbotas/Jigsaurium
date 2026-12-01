@@ -2962,7 +2962,8 @@
   }
 
   function getDiaryEntryImageUrls(entry) {
-    const sourceImage = entry?.source_image;
+    // display_image is the entry's own source image, or else the jigsaw's best other image.
+    const sourceImage = entry?.display_image || entry?.source_image;
     if (sourceImage) {
       const sourceImageId = Number(sourceImage?.id || entry?.source_image_id || 0);
       const sourceImageVersion = Number(sourceImage?.content_version || 0);
@@ -7820,7 +7821,7 @@
       row.appendChild(jigsawCell);
       row.appendChild(
         buildThumbnailCell(sourceImageUrls.thumbnailUrl, {
-          altText: `Completed image for diary entry ${entry.id}`,
+          altText: `Image for diary entry ${entry.id}`,
           previewUrl: sourceImageUrls.previewUrl,
           openUrl: sourceImageUrls.openUrl,
           fallbackText: "No image",

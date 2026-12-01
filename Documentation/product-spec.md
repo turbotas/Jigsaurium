@@ -64,6 +64,7 @@ Note: lending flows already implemented (admin checkout, loan listing) remain in
   - Log completions per jigsaw with optional 1-5 difficulty rating and notes.
   - View diary entries as any authenticated user.
   - Switch between list and month-calendar diary views.
+  - Show a thumbnail for every diary entry whose jigsaw has any image: the entry's own image, else the jigsaw's `Completed` image, else its `In progress`, box or `Reference` image, else any other. "No image" shows only when the jigsaw has no images.
   - Add diary entries as a normal user.
   - Edit own diary entries as a normal user; administrators can edit any entry.
   - Delete diary entries as an administrator.

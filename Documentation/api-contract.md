@@ -515,6 +515,7 @@
   - `GET /api/v1/diary-feed` requires `diary.read` capability and returns a merged, newest-first feed of:
     - formal diary entries (`entry_type = diary_entry`)
     - unassigned completed images (`entry_type = orphan_completed_image`)
+  - Each feed row carries `source_image` (the image the entry was logged from, or `null`) and `display_image`, the image clients show as the row's thumbnail. `display_image` is the `source_image` when there is one; otherwise it is the jigsaw's best other image, ranked by tag: `Completed`, `In progress`, `Box front`, `Box`, `Reference`, `Box side`, `Box back`, then any other tag (newest first within a tag). It is `null` only when the jigsaw has no images.
   - `GET /api/v1/diary-feed` supports optional query params:
     - `jigsaw_id` (positive integer): returns entries for one jigsaw; orphan rows are excluded in this mode
     - `limit` (integer `1..500`, default `200`)
