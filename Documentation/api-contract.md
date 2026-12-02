@@ -484,7 +484,7 @@
   - `GET /api/v1/image-embeddings/backfill/{job_id}` is admin-only and returns backfill job status/counters plus `scope`.
   - `GET /api/v1/image-embeddings/diagnostics` is admin-only and returns:
     - model configuration (`name`, `revision`, `model_key`, `local_path`, `local_files_only`)
-    - health counters (`total_images`, `up_to_date_embeddings`, `stale_embeddings`, `missing_embeddings`, `all_images_up_to_date`)
+    - health counters (`total_images`, `up_to_date_embeddings`, `stale_embeddings`, `missing_embeddings`, `all_images_up_to_date`); an embedding is up to date when its `source_content_sha256` matches the image's stored `content_sha256` (the hash of the bytes stored now, kept current on every write). Diagnostics never read image bytes.
     - `missing_images` preview list with image ids and content/thumbnail URLs
     - performance summary (`samples`, `min_ms`, `avg_ms`, `p95_ms`, `max_ms`)
     - latest backfill job summary for the active model key.
