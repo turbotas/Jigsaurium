@@ -3215,7 +3215,25 @@ def _compute_percentile(values, percentile):
 def _build_image_embedding_diagnostics_payload(db_session, *, missing_preview_limit=24):
     model_name, model_revision, model_key, model_local_path, local_files_only = _get_embedding_model_config()
 
-    image_rows = db_session.execute(
+    # Compare stored hashes in SQL: never read image bytes here (this runs on every admin page load).
+    embedding_join = (ImageEmbedding.image_id == JigsawImage.id) & (ImageEmbedding.model_key == model_key)
+    total_images, missing, up_to_date = db_session.execute(
+        select(
+            func.count(JigsawImage.id),
+            func.count(JigsawImage.id) - func.count(ImageEmbedding.id),
+            func.coalesce(
+                func.sum(case((ImageEmbedding.source_content_sha256 == JigsawImage.content_sha256, 1), else_=0)), 0
+            ),
+        )
+        .select_from(JigsawImage)
+        .outerjoin(ImageEmbedding, embedding_join)
+    ).one()
+    total_images = int(total_images or 0)
+    missing = int(missing or 0)
+    up_to_date = int(up_to_date or 0)
+    stale = total_images - missing - up_to_date
+
+    missing_rows = db_session.execute(
         select(
             JigsawImage.id,
             JigsawImage.jigsaw_id,
@@ -3228,62 +3246,29 @@ def _build_image_embedding_diagnostics_payload(db_session, *, missing_preview_li
             JigsawImage.captured_at_source,
             JigsawImage.user_comment,
             JigsawImage.created_at,
-            JigsawImage.image_data,
-            ImageEmbedding.source_content_sha256,
         )
         .select_from(JigsawImage)
-        .outerjoin(
-            ImageEmbedding,
-            (ImageEmbedding.image_id == JigsawImage.id) & (ImageEmbedding.model_key == model_key),
-        )
+        .outerjoin(ImageEmbedding, embedding_join)
+        .where(ImageEmbedding.id.is_(None))
         .order_by(JigsawImage.id.asc())
+        .limit(int(max(1, min(200, missing_preview_limit))))
     ).all()
-
-    total_images = len(image_rows)
-    up_to_date = 0
-    stale = 0
-    missing = 0
-    missing_images = []
-
-    for (
-        image_id,
-        jigsaw_id,
-        uploaded_by_user_id,
-        tag,
-        filename,
-        mime_type,
-        content_version,
-        captured_at,
-        captured_at_source,
-        user_comment,
-        created_at,
-        image_data,
-        source_content_sha256,
-    ) in image_rows:
-        if not source_content_sha256:
-            missing += 1
-            if len(missing_images) < int(max(1, min(200, missing_preview_limit))):
-                missing_images.append(
-                    _serialize_jigsaw_image_fields(
-                        image_id=image_id,
-                        jigsaw_id=jigsaw_id,
-                        uploaded_by_user_id=uploaded_by_user_id,
-                        tag=tag,
-                        filename=filename,
-                        mime_type=mime_type,
-                        content_version=content_version,
-                        captured_at=captured_at,
-                        captured_at_source=captured_at_source,
-                        user_comment=user_comment,
-                        created_at=created_at,
-                    )
-                )
-            continue
-        computed_sha = compute_content_sha256(image_data)
-        if compare_digest(str(source_content_sha256), computed_sha):
-            up_to_date += 1
-        else:
-            stale += 1
+    missing_images = [
+        _serialize_jigsaw_image_fields(
+            image_id=row.id,
+            jigsaw_id=row.jigsaw_id,
+            uploaded_by_user_id=row.uploaded_by_user_id,
+            tag=row.tag,
+            filename=row.filename,
+            mime_type=row.mime_type,
+            content_version=row.content_version,
+            captured_at=row.captured_at,
+            captured_at_source=row.captured_at_source,
+            user_comment=row.user_comment,
+            created_at=row.created_at,
+        )
+        for row in missing_rows
+    ]
 
     duration_values = [
         int(value)
