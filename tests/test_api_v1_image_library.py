@@ -1,11 +1,13 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from io import BytesIO
+import hashlib
 import json
 import zipfile
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 
 from app.api.v1 import routes
@@ -516,6 +518,70 @@ def test_admin_can_get_image_embedding_diagnostics(client, seeded_image_library_
     second_payload = second_response.get_json()["data"]
     assert second_payload["health"]["stale_embeddings"] >= 1
     assert second_payload["health"]["all_images_up_to_date"] is False
+
+
+def _add_library_images(app, count):
+    with app.app_context():
+        db_session = get_session()
+        for index in range(count):
+            data = _make_png_bytes(color=(index * 40 % 255, 60, 90))
+            db_session.add(
+                JigsawImage(
+                    tag="Completed",
+                    filename=f"hash-{index}.png",
+                    mime_type="image/png",
+                    image_data=data,
+                    image_sha256=hashlib.sha256(data).hexdigest(),
+                )
+            )
+        db_session.commit()
+
+
+@pytest.mark.functional
+def test_image_embedding_diagnostics_never_read_image_bytes(client, seeded_image_library_data, app, embedding_test_fallback):
+    """Diagnostics load with every admin page: they must compare stored hashes, not re-read blobs."""
+    _set_user_session(client, seeded_image_library_data["admin_user_id"])
+    app.config["IMAGE_EMBEDDINGS_ENABLED"] = True
+    app.config["IMAGE_EMBEDDINGS_INLINE"] = False
+    _add_library_images(app, 2)
+
+    statements = []
+    with app.app_context():
+        engine = get_session().get_bind()
+
+    def _record(_conn, _cursor, statement, _params, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        response = client.get("/api/v1/image-embeddings/diagnostics?missing_limit=1")
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+    assert response.status_code == 200
+    health = response.get_json()["data"]["health"]
+    assert health["total_images"] >= 2
+    assert health["missing_embeddings"] == health["total_images"]
+    assert len(response.get_json()["data"]["missing_images"]) == 1
+    assert not [statement for statement in statements if "image_data" in statement]
+
+
+@pytest.mark.functional
+def test_content_sha256_tracks_the_stored_bytes(app, seeded_image_library_data):
+    _add_library_images(app, 1)
+    with app.app_context():
+        db_session = get_session()
+        image = db_session.query(JigsawImage).order_by(JigsawImage.id.asc()).first()
+        original_dedupe_hash = image.image_sha256
+        assert image.content_sha256 == hashlib.sha256(image.image_data).hexdigest()
+
+        new_bytes = _make_png_bytes(color=(1, 2, 3))
+        image.image_data = new_bytes
+        db_session.commit()
+        db_session.refresh(image)
+
+        assert image.content_sha256 == hashlib.sha256(new_bytes).hexdigest()
+        assert image.image_sha256 == original_dedupe_hash
 
 
 @pytest.mark.functional

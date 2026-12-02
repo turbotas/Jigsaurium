@@ -46,7 +46,9 @@ def ui_server(tmp_path):
         db_session.add(UserRole(user_id=admin_user.id, role_id=admin_role.id))
         db_session.commit()
 
-    server = make_server("127.0.0.1", 0, app)
+    # Threaded like real deployments: a single-threaded server serves one connection at a time, so a
+    # browser's idle pre-opened connection could stall every other request (flaky UI timeouts in CI).
+    server = make_server("127.0.0.1", 0, app, threaded=True)
     server_thread = Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
 
@@ -89,7 +91,9 @@ def ui_server_stfd_only(tmp_path):
     app = create_app(UITestStfdOnlyConfig)
     upgrade_database_to_head(UITestStfdOnlyConfig.DATABASE_URL)
 
-    server = make_server("127.0.0.1", 0, app)
+    # Threaded like real deployments: a single-threaded server serves one connection at a time, so a
+    # browser's idle pre-opened connection could stall every other request (flaky UI timeouts in CI).
+    server = make_server("127.0.0.1", 0, app, threaded=True)
     server_thread = Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
 

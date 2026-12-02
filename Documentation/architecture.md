@@ -36,6 +36,10 @@
   - page state and routing
   - form interactions
   - component rendering (GOV.UK patterns)
+- Loading rules (performance):
+  - On start-up and sign-in the SPA starts every list request at once, and each list renders as soon as its own answer arrives. A list must never wait for unrelated requests (such as admin diagnostics) before it starts.
+  - Endpoints that run on every page load must not read image bytes (`image_data`, `preview_data`, `thumbnail_data`): images are stored in the database, so reading them for every image costs seconds. Use stored metadata such as `jigsaw_images.content_sha256` instead.
+  - Long-running work (AI calls, embeddings, backups) runs in backend background jobs that the SPA polls; it never holds a page-load request open.
 
 ## Core Data Entities (initial)
 

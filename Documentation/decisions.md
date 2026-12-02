@@ -447,3 +447,17 @@
 - Why: the old job loaded every table with `.all()`, joined the whole dump into one string, encoded it and compressed it, holding several copies of a database whose compressed backup is already ~400 MB in dev. A dev backup stayed `running` for days, most likely because the process was restarted or killed mid-backup.
 - Decision: backups still run on a thread in the web process, but record `heartbeat_at` at least every 10 seconds. Any `queued`/`running` backup without a heartbeat for `DB_BACKUP_STALE_AFTER_SECONDS` is marked `failed` ("Interrupted") when backups are listed, created or deleted. A heartbeat beats a fixed timeout because large backups can run for a long time.
 - Consequences: a restart still loses the in-flight backup, but the row recovers on its own and can be deleted. The failure path rolls the session back before recording the failure, so a database error no longer leaves the row stuck.
+
+## 2026-12-01 - SPA Load Performance: Parallel Lists, No Blob Reads on Page Load
+
+- Problem: on every environment, opening Collection > Diary after a hard refresh showed an empty diary for about ten seconds. The server was not busy. Two causes combined:
+  - `GET /api/v1/image-embeddings/diagnostics` read every image's full bytes from the database and SHA-256 hashed them to tell stale embeddings from current ones. On the dev database (407 images, 309 MB) that took 17 s, almost all of it MariaDB reading blobs, and it ran on every admin page load (and flushed the buffer pool).
+  - The SPA loaded in two waves: the diary and image lists only started after all eleven first-wave requests, including those diagnostics, had answered.
+- Decision: store `jigsaw_images.content_sha256`, the hash of the bytes stored now, kept current by a model listener on every write of `image_data`. `image_sha256` stays the upload-time de-duplication hash, which is deliberately kept when content is overwritten, so it cannot be used for this. Diagnostics count up-to-date, stale and missing embeddings in one SQL query and fetch only the preview of missing images. The migration backfills the column with `SHA2()` inside MariaDB (about 16 s once on dev; no bytes leave the database) and row by row on SQLite.
+- Decision: one SPA loader (`loadSignedInWorkspaceData`) serves start-up and sign-in. It starts every request at once and each list renders on its own answer; only the selected jigsaw's images wait for the jigsaw list. The diary drops responses older than its newest request, and the image browser waits for an image-library load still in flight instead of reporting an empty library.
+- Decision: UI test servers are threaded, like real deployments. A single-threaded server can be stalled by a browser's idle pre-opened connection, which explains intermittent 30 s timeouts in CI ("Diary entry deleted.", "Image 1 of").
+- Consequences: a rule in `architecture.md`: endpoints that run on every page load must not read image bytes. Image rows written outside the ORM (raw SQL) must set `content_sha256` themselves, or they show as stale until re-embedded. On SQLite (Simple Mode, tests) list queries still pay for walking blob overflow pages, because image bytes sit in the same row; see Pending Decisions.
+
+### Pending Decisions
+
+- Move image bytes (original, preview, thumbnail) out of `jigsaw_images` into a separate table or object storage, so SQLite list queries stop paying for blob overflow pages and backups/queries on image metadata stay small. Not needed for MariaDB, where large blobs are stored off-page.

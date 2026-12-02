@@ -6588,6 +6588,19 @@
       }
     }
 
+    const libraryIsEmpty = !Array.isArray(state.imageLibraryImages) || state.imageLibraryImages.length === 0;
+    if (libraryIsEmpty && imageLibraryLoadInFlight) {
+      showFeedback("Loading images...");
+      try {
+        await imageLibraryLoadInFlight;
+      } catch (_error) {
+        // The library loader reports its own failure.
+      }
+      if (elements.feedbackText?.textContent === "Loading images...") {
+        clearFeedback();
+      }
+    }
+
     let filtered = getImageBrowserFilteredImages();
     if (filtered.length === 0) {
       const hasAnyImages = Array.isArray(state.imageLibraryImages) && state.imageLibraryImages.length > 0;
@@ -8318,6 +8331,11 @@
       renderJigsaws(state.jigsaws);
       renderDiaryJigsawPicker();
       renderJigsawImagePicker();
+      // Lists load side by side, so the diary may already be on screen: the calendar view draws
+      // each day's picture from these thumbnails.
+      if (normalizeDiaryViewMode(state.diaryViewMode) === DIARY_VIEW_MODE_CALENDAR && state.diaryEntries.length > 0) {
+        renderDiaryEntries(state.diaryEntries, getDiaryEntriesEmptyMessage(state.diarySelectionTouchedByUser ? Number(elements.diaryFeedJigsawId?.value || "0") : 0));
+      }
     } catch (_error) {
       state.jigsawThumbnailImages = [];
       if (elements.imageBrowserNameAssignModal && !elements.imageBrowserNameAssignModal.hidden) {
@@ -8371,8 +8389,26 @@
     await loadCurrentImageIntoBrowser();
   }
 
-  async function loadImageLibraryImages(options = {}) {
+  // The image library loads in the background; the image browser waits for a load still in
+  // flight instead of reporting an empty library when it is opened straight after sign-in.
+  let imageLibraryLoadInFlight = null;
+
+  function loadImageLibraryImages(options = {}) {
+    const load = fetchAndRenderImageLibraryImages(options);
+    imageLibraryLoadInFlight = load;
+    const clearInFlight = () => {
+      if (imageLibraryLoadInFlight === load) {
+        imageLibraryLoadInFlight = null;
+      }
+    };
+    load.then(clearInFlight, clearInFlight);
+    return load;
+  }
+
+  async function fetchAndRenderImageLibraryImages(options = {}) {
     const shouldSkipBrowserReload = Boolean(options && options.skipBrowserReload);
+    // Start-up loads the thumbnails alongside; later refreshes reload them with the library.
+    const shouldRefreshThumbnails = !(options && options.refreshThumbnails === false);
 
     if (!state.user) {
       state.imageLibraryImages = [];
@@ -8422,7 +8458,9 @@
       setImageLibraryLoadSummary(`Loaded ${allImages.length.toLocaleString()} images for the browser.`);
       pruneImageBrowserContentCache(state.imageLibraryImages);
       renderImageLibraryImages(state.imageLibraryImages);
-      await loadJigsawThumbnailImages();
+      if (shouldRefreshThumbnails) {
+        await loadJigsawThumbnailImages();
+      }
       if (state.imageBrowser.isOpen) {
         await refreshImageBrowserAfterListChange({ skipReload: shouldSkipBrowserReload });
       }
@@ -8454,7 +8492,12 @@
     }
   }
 
+  // Several actions reload the diary at once (and the filter can change mid-request): only the
+  // newest request may render, so a slower, older response never replaces newer entries.
+  let diaryFeedRequestSequence = 0;
+
   async function loadDiaryEntriesForSelected() {
+    const requestSequence = ++diaryFeedRequestSequence;
     const selectedJigsawId = Number(elements.diaryFeedJigsawId?.value || "0");
     const effectiveSelectedJigsawId = state.diarySelectionTouchedByUser ? selectedJigsawId : 0;
     if (!state.user) {
@@ -8483,11 +8526,17 @@
         ? `?jigsaw_id=${effectiveSelectedJigsawId}&limit=500`
         : "?limit=500";
       const payload = await apiRequest(`/api/v1/diary-feed${query}`);
+      if (requestSequence !== diaryFeedRequestSequence) {
+        return;
+      }
       state.diaryEntries = Array.isArray(payload.data) ? payload.data : [];
 
       state.pagination.diary = 1;
       renderDiaryEntries(state.diaryEntries, getDiaryEntriesEmptyMessage(effectiveSelectedJigsawId));
     } catch (error) {
+      if (requestSequence !== diaryFeedRequestSequence) {
+        return;
+      }
       state.diaryEntries = [];
       state.pagination.diary = 1;
       renderDiaryEntries([], getDiaryEntriesEmptyMessage(effectiveSelectedJigsawId));
@@ -9411,20 +9460,7 @@
       closeAuthDialog();
       setSessionSummary();
       showFeedback("Signed in successfully.");
-      await Promise.all([
-        loadRoles(),
-        loadUsers(),
-        loadJigsaws(),
-        loadLoans(),
-        loadAuditEvents(),
-        loadBlockedIps(),
-        loadUserSessions(),
-        loadDatabaseBackups(),
-        loadAiUsageDiagnostics(),
-        loadImageEmbeddingDiagnostics(),
-        loadImageLibraryImages(),
-      ]);
-      await Promise.all([loadJigsawImagesForSelected(), loadDiaryEntriesForSelected()]);
+      await loadSignedInWorkspaceData();
     } catch (error) {
       showFeedback(error.message, true);
     }
@@ -12394,6 +12430,32 @@
     await openImageBrowser();
   }
 
+  // Everything a signed-in page shows starts loading at once, and each loader renders its own
+  // list as soon as its answer arrives. Nothing waits for the whole set: before, the diary and
+  // the image lists only started after the slowest admin panel had answered, so one slow panel
+  // left them empty for seconds. Only the selected jigsaw's images need the jigsaw list first.
+  async function loadSignedInWorkspaceData() {
+    const loads = [
+      loadJigsaws().then(() => loadJigsawImagesForSelected()),
+      loadDiaryEntriesForSelected(),
+      loadJigsawThumbnailImages(),
+      loadRoles(),
+      loadUsers(),
+      loadLoans(),
+      loadAuditEvents(),
+      loadBlockedIps(),
+      loadUserSessions(),
+      loadDatabaseBackups(),
+      loadAiUsageDiagnostics(),
+      loadImageEmbeddingDiagnostics(),
+    ];
+    if (currentUserHasCapability("image.manage_library")) {
+      loads.push(loadImageLibraryImages({ skipBrowserReload: true, refreshThumbnails: false }));
+    }
+    // Each loader reports its own failure; one failing must not stop the others being awaited.
+    await Promise.allSettled(loads);
+  }
+
   async function init() {
     syncHeaderAuthControls();
     state.diarySelectionTouchedByUser = false;
@@ -12427,25 +12489,7 @@
     if (isAuthenticated) {
       clearImageEmbeddingBackfillProgress();
       setImageEmbeddingBackfillStatus("");
-      await Promise.all([
-        loadRoles(),
-        loadUsers(),
-        loadJigsaws(),
-        loadJigsawThumbnailImages(),
-        loadLoans(),
-        loadAuditEvents(),
-        loadBlockedIps(),
-        loadUserSessions(),
-        loadDatabaseBackups(),
-        loadAiUsageDiagnostics(),
-        loadImageEmbeddingDiagnostics(),
-      ]);
-      await Promise.all([loadJigsawImagesForSelected(), loadDiaryEntriesForSelected()]);
-      if (currentUserHasCapability("image.manage_library")) {
-        loadImageLibraryImages().catch(() => {
-          // Background refresh errors are surfaced by the image-library loader.
-        });
-      }
+      await loadSignedInWorkspaceData();
     } else {
       clearImageEmbeddingBackfillProgress();
       setImageEmbeddingBackfillStatus("");

@@ -103,3 +103,48 @@ def test_sqlite_orphaned_foreign_key_repair_migration(tmp_path):
             assert list(connection.exec_driver_sql("PRAGMA foreign_key_check")) == []
     finally:
         engine.dispose()
+
+
+@pytest.mark.functional
+def test_content_sha256_migration_backfills_existing_images(tmp_path):
+    # Embedding health compares this column instead of re-reading every image's bytes.
+    import hashlib
+    import sqlite3
+
+    repo_root = Path(__file__).resolve().parents[1]
+    db_path = tmp_path / "content_sha.db"
+    alembic_cfg = AlembicConfig(str(repo_root / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(repo_root / "migrations"))
+    alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite+pysqlite:///{db_path.as_posix()}")
+    command.upgrade(alembic_cfg, "a7c3e9f1d2b4")
+
+    now = "2026-01-01 00:00:00"
+    connection = sqlite3.connect(db_path)
+    try:
+        for image_id, data in ((1, b"first image"), (2, b"second image")):
+            connection.execute(
+                "INSERT INTO jigsaw_images (id, tag, mime_type, image_data, image_sha256, created_at, content_version,"
+                " is_cropped, ai_suggestions_pending_review) VALUES (?, 'Box', 'image/png', ?, 'dedupe', ?, 1, 0, 0)",
+                (image_id, data, now),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+    command.upgrade(alembic_cfg, "b5d1e8c3f7a2")
+    engine = create_engine(f"sqlite+pysqlite:///{db_path.as_posix()}")
+    try:
+        with engine.connect() as connection:
+            rows = dict(connection.execute(text("SELECT id, content_sha256 FROM jigsaw_images")).all())
+            assert rows == {1: hashlib.sha256(b"first image").hexdigest(), 2: hashlib.sha256(b"second image").hexdigest()}
+            # The upload-time de-duplication hash is left alone.
+            assert connection.execute(text("SELECT image_sha256 FROM jigsaw_images WHERE id = 1")).scalar_one() == "dedupe"
+    finally:
+        engine.dispose()
+
+    command.downgrade(alembic_cfg, "a7c3e9f1d2b4")
+    engine = create_engine(f"sqlite+pysqlite:///{db_path.as_posix()}")
+    try:
+        assert "content_sha256" not in {column["name"] for column in inspect(engine).get_columns("jigsaw_images")}
+    finally:
+        engine.dispose()
