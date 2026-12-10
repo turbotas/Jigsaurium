@@ -60,6 +60,8 @@ def test_report_prints_the_table(report, monkeypatch, capsys):
     monkeypatch.setattr(
         report.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout=json.dumps(outdated))
     )
+    # Pin the ranges: the real requirements/base.txt floor moves with every weekly refresh.
+    monkeypatch.setattr(report, "read_direct_requirements", lambda profile: DIRECT)
 
     assert report.main([]) == 0
     output = capsys.readouterr().out
