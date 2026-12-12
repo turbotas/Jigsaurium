@@ -20,7 +20,8 @@ WORKDIR /app
 
 # Upgrade base-image OS packages so published security fixes are included even when the
 # python:3.12-slim tag has not been rebuilt yet. CI passes OS_REFRESH=<ISO week> so this cached
-# layer (and the Python layer below it) is rebuilt at least weekly.
+# layer (and the Python layer below it) is rebuilt at least weekly. OS_TOPUP below picks up fixes
+# published in between.
 ARG OS_REFRESH=
 RUN echo "OS package refresh: ${OS_REFRESH:-unset}" \
     && apt-get update \
@@ -73,6 +74,14 @@ PY
 # of setuptools (pkg_resources) that vulnerability scanners flag.
 RUN python -m pip uninstall --yes pip \
     && rm -rf "$(python -c 'import ensurepip, os; print(os.path.dirname(ensurepip.__file__))')/_bundled"
+
+# Daily security top-up: CI passes OS_TOPUP=<UTC date>, so OS fixes Debian publishes mid-week reach
+# the image within a day without rebuilding the Python and model layers above. Usually a no-op.
+ARG OS_TOPUP=
+RUN echo "OS package top-up: ${OS_TOPUP:-unset}" \
+    && apt-get update \
+    && apt-get upgrade --yes \
+    && rm -rf /var/lib/apt/lists/*
 
 ARG APP_VERSION=0.0.0-dev
 ARG APP_BUILD_SHA=local

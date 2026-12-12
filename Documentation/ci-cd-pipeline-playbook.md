@@ -58,7 +58,9 @@ Human PR ───────────────────────�
 - **Dependabot** (`.github/dependabot.yml`) for `github-actions` (grouped weekly PR). Add `docker`
   / `npm` only where the app does not vendor or rebuild them another way. Jigsaurium: npm
   (GOV.UK Frontend) is vendored into `app/static/vendor` by a script, so the refresh workflow
-  handles it; the base image tag is re-pulled and `apt-get upgrade`d on every build. That workflow
+  handles it; OS packages are upgraded in a layer rebuilt weekly (`OS_REFRESH`, ISO week) plus a
+  late top-up layer rebuilt daily (`OS_TOPUP`, UTC date), so a mid-week Debian fix reaches CI's
+  scan within a day without rebuilding the Python layers. That workflow
   installs Node from `.nvmrc` with `actions/setup-node`, so the GOV.UK CSS is compiled with the same
   Node major version as on developer machines.
 - **Token gotcha:** PRs opened with the built-in `GITHUB_TOKEN` do not trigger CI, and merges it
@@ -221,7 +223,8 @@ by copying:
 - Secure by default, hands off: every dependency reaches test without a person, once CI passes.
   - Python packages and vendored front-end files: the Monday refresh PR (within major versions).
   - GitHub Actions and the base image's patch releases: Dependabot (patch/minor merge themselves).
-  - OS packages: upgraded on every build, and CI rebuilds the default branch every Thursday, so
+  - OS packages: upgraded by a weekly layer plus a daily top-up layer, and CI rebuilds the default
+    branch every Thursday, so
     Build and Promote publishes a fresh image to test even in a week with no changes.
   - Prod still moves only by approval or by hand (`CI_PROD_PROMOTION`).
 - Health: every app answers `GET /api/v1/health` with `{"data": {"status": "ok"}, ...}` (liveness,
