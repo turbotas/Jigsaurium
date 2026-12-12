@@ -165,6 +165,31 @@ jobs:
       source_ref: ${{ needs.build.outputs.digest }}
       target_pointer: test
 
+  # Once this build is on test, older runs still waiting for prod approval are stale: "Check source
+  # is what test runs now" would refuse them anyway. Cancel them so they stop sending approval
+  # emails and only the newest build can be approved.
+  cancel-superseded:
+    name: Cancel older runs waiting for prod
+    needs: promote-test
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel older waiting runs of this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          workflow_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .workflow_id)"
+          stale="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow_id}/runs?status=waiting&per_page=100" \
+            --jq ".workflow_runs[] | select(.run_number < ${RUN_NUMBER}) | .id")"
+          if [ -z "$stale" ]; then echo "No older runs waiting for approval."; exit 0; fi
+          for id in $stale; do
+            echo "Cancelling superseded run ${id}"
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/cancel" \
+              || echo "::warning::Could not cancel run ${id}"
+          done
+
   promote-prod:
     name: Promote to prod (needs approval)
     needs: [build, promote-test]

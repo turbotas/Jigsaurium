@@ -109,6 +109,9 @@ Human PR ───────────────────────�
   Jigsaurium: the promote job runs in the Environment named after the pointer (`test`, `prod`);
   `prod` has a required reviewer. From the build workflow it also refuses unless the digest is
   still what `test` points at, so approving an outdated run cannot ship an untested image.
+  Once a newer build reaches `test`, it also cancels older runs still waiting for prod approval
+  (job `cancel-superseded`, needs `actions: write`), so only the newest build can be approved and
+  stale runs stop sending approval emails.
   The `prod` Environment must exist with its reviewer **before** `build-image.yml` is merged, or
   the first build would promote prod without asking.
 - Rollback = promote an earlier `vX.Y.Z` to `prod`. Same path, same approval.
