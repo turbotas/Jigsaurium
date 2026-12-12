@@ -93,6 +93,7 @@ jobs:
             echo "new_tag=${NEW_TAG}"
             echo "build_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
             echo "os_refresh=$(date -u +%G-W%V)"
+            echo "os_topup=$(date -u +%F)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Build and push image
@@ -116,6 +117,7 @@ jobs:
             org.opencontainers.image.created=${{ steps.meta.outputs.build_time }}
           build-args: |
             OS_REFRESH=${{ steps.meta.outputs.os_refresh }}
+            OS_TOPUP=${{ steps.meta.outputs.os_topup }}
             APP_VERSION=${{ steps.meta.outputs.version }}
             APP_BUILD_SHA=${{ github.event.workflow_run.head_sha }}
             APP_BUILD_TIME=${{ steps.meta.outputs.build_time }}
