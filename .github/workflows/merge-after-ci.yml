@@ -11,7 +11,7 @@ name: Merge After CI
 # - it is the weekly dependency PR (branch deps/weekly-refresh) or was opened by Dependabot,
 # - it comes from this repository, not a fork,
 # - its head is still the commit CI just tested (a newer push waits for its own CI run).
-# The merge uses DEPS_AUTOMATION_TOKEN, so the push to master runs CI and Build and Promote.
+# The merge uses DEPS_AUTOMATION_TOKEN, so the push to the default branch runs CI and Build and Promote.
 on:
   workflow_run:
     workflows: [CI]
@@ -30,7 +30,7 @@ jobs:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
 
     steps:
-      # The default branch, never the PR's code: the settings and this workflow come from master.
+      # The default branch, never the PR's code: the settings and this workflow come from the default branch.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

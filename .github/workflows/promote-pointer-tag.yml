@@ -4,7 +4,7 @@ name: Promote Pointer Tag
 # Runs in the GitHub Environment named after the pointer, so the "prod" environment's required
 # reviewer must approve before prod moves. Used manually (e.g. rollback: source_ref=v0.1.1,
 # target_pointer=prod; or ship what test runs now: source_ref=test, target_pointer=prod) and by
-# build-image.yml after every successful master build. The image name is the repository name in
+# build-image.yml after every successful default-branch build. The image name is the repository name in
 # lower case.
 on:
   workflow_dispatch:

@@ -219,6 +219,9 @@ by copying:
   - `test.env`: extra environment for the pytest jobs.
   - `smoke.env`: environment for the container in the image smoke test.
 - The image and GHCR package name is the repository name in lower case, so no workflow names the app.
+- The default branch may be `main` or `master`: CI and Build and Promote trigger on both, so an app
+  can use `main` (the usual name now) and the older apps can rename `master` to `main` whenever
+  suits. Once every app is on `main`, drop `master` from `ci.yml` and `build-image.yml`.
 - `scripts/ci_refresh_frontend.sh` (optional) is the app's own weekly front-end refresh, called by
   `deps-refresh.yml`. Jigsaurium's updates GOV.UK Frontend within its major version.
 - Apps without image recognition set `CI_IMAGE_RECOGNITION=false`; Embedding Runtime Tests then
