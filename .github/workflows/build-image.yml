@@ -1,8 +1,9 @@
 name: Build and Promote
 
-# After CI passes on a push to master: build the image once, publish it as sha-<12>, point `test`
-# at its digest (the NAS deploy agent then deploys it), and then, when CI_PROD_PROMOTION in
-# .github/app-ci/settings.env is `approval`, wait for approval to point `prod` at the same digest.
+# After CI passes on a push to the default branch (main or master): build the image once, publish
+# it as sha-<12>, point `test` at its digest (the NAS deploy agent then deploys it), and then,
+# when CI_PROD_PROMOTION in .github/app-ci/settings.env is `approval`, wait for approval to point
+# `prod` at the same digest.
 # Approving an older run is refused once a newer build has replaced `test`. With `manual`, prod is
 # promoted by hand: gh workflow run promote-pointer-tag.yml -f source_ref=test -f target_pointer=prod
 # The image name is the repository name in lower case.
@@ -10,7 +11,8 @@ on:
   workflow_run:
     workflows: [CI]
     types: [completed]
-    branches: [master]
+    # Both names, so the same file works while apps move from master to main.
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -21,7 +23,7 @@ jobs:
   build:
     name: Build and publish image
     runs-on: ubuntu-latest
-    # push: a merge to master. schedule: CI's weekly run, a rebuild for OS and base-image fixes.
+    # push: a merge to the default branch. schedule: CI's weekly run, a rebuild for OS and base-image fixes.
     if: github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule')
     concurrency:
       group: build-image
@@ -105,7 +107,7 @@ jobs:
           push: true
           provenance: true
           sbom: true
-          # Read-only: the CI run on master just before this has already written these layers.
+          # Read-only: the CI run on the default branch just before this has already written these layers.
           cache-from: type=gha
           tags: |
             ${{ steps.meta.outputs.image_name }}:sha-${{ steps.meta.outputs.short_sha }}

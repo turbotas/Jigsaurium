@@ -1,6 +1,7 @@
 name: CI
 
-# PRs run once (pull_request); pushes run only on the default branch, so a PR branch is not
+# PRs run once (pull_request); pushes run only on the default branch (main or master: apps are
+# moving from master to main, so both are listed), so a PR branch is not
 # tested twice. A newer push to the same PR/branch cancels the older run.
 # Thursdays the default branch also runs on a schedule. When that passes, Build and Promote builds
 # a fresh image anyway (new patch version), so OS package and base-image fixes reach test every
@@ -9,6 +10,7 @@ on:
   pull_request:
   push:
     branches:
+      - main
       - master
   schedule:
     - cron: "0 5 * * 4" # Thursdays 05:00 UTC
