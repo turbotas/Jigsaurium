@@ -87,6 +87,10 @@ Human PR ───────────────────────�
 - **Build the image without pushing**, start it, wait for the health endpoint, then stop it.
 - Vulnerability scan (Trivy) – fail on fixable HIGH/CRITICAL.
 - Concurrency group cancels superseded runs.
+- Docs-only PRs (every changed file is `*.md`, under `Documentation/`, or `LICENSE`) run only the
+  API tests: a first `changes` job detects them, and the UI tests and image build are skipped
+  (skipped jobs satisfy required checks). Pushes, the schedule and manual runs always run
+  everything, and if the detection fails the full CI runs.
 
 ### 4.3 Build (`build-image.yml`, on push to default branch)
 
