@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI skips the UI tests and the image build on docs-only PRs (Markdown, `Documentation/`, `LICENSE`), saving about two-thirds of the minutes those PRs used.
 - Build and Promote cancels older runs still waiting for prod approval as soon as a newer build reaches test, so stale approval requests (and their emails) no longer pile up.
 - The image build adds a daily OS package top-up layer (`OS_TOPUP`, UTC date) on top of the weekly refresh, so a Debian security fix published mid-week reaches the image, and CI's Trivy scan, within a day instead of blocking CI until the next week.
 - Faster page loads: the diary, jigsaw images and image library no longer wait for every admin panel to load first, and image-embedding diagnostics compare a stored content hash instead of reading and hashing every stored image on each page load (17 s on the dev database, now a few milliseconds). Adds the `jigsaw_images.content_sha256` column; its migration hashes existing images once, inside MariaDB.
